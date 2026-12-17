@@ -595,6 +595,10 @@ function initial(){
 		$("#pincode").parent().parent().show();
 	}
 
+	/* Models with a red WAN LED */
+	if ("<% nvram_get("led_wan_gpio"); %>" != "" && "<% nvram_get("led_wan_err"); %>" != "")
+		document.getElementById("led_wan_err_tr").style.display = "";
+
 	if (boostKey_support) {
 		document.getElementById("boostkey_tr").style.display = "";
 
@@ -1133,9 +1137,11 @@ var timezones = [
 	["UTC10",	"(GMT-10:00) <#TZ03#>"],
 	["NAST9DST",	"(GMT-09:00) <#TZ04#>"],
 	["PST8DST",	"(GMT-08:00) <#TZ05#>"],
+	["PST7",	"(GMT-07:00) <#TZ05_1#>"],
 	["MST7DST_1",	"(GMT-07:00) <#TZ06#>"],
 	["MST7_2",	"(GMT-07:00) <#TZ07#>"],
 	["MST7_3",	"(GMT-07:00) <#TZ08#>"],	//MST7DST_3
+	["MST6",	"(GMT-06:00) <#TZ06_1#>"],
 	["CST6_2",	"(GMT-06:00) <#TZ10#>"],
 	["CST6_3",	"(GMT-06:00) <#TZ11#>"],	//CST6DST_3
 	["CST6_3_1",	"(GMT-06:00) <#TZ12#>"],	//CST6DST_3_1
@@ -2881,6 +2887,13 @@ function Get_Component_reboot_schedule_ui(config){
 					<td>
 						<input type="radio" name="AllLED" value="1" <% nvram_match_x("", "AllLED", "1", "checked"); %>><#checkbox_Yes#>
 						<input type="radio" name="AllLED" value="0" <% nvram_match_x("", "AllLED", "0", "checked"); %>><#checkbox_No#>
+					</td>
+				</tr>
+				<tr id="led_wan_err_tr" style="display:none;">
+					<th>Show WAN errors (red WAN LED) when LEDs are disabled</th>
+					<td>
+						<input type="radio" name="led_wan_err" value="1" <% nvram_match_x("", "led_wan_err", "1", "checked"); %>><#checkbox_Yes#>
+						<input type="radio" name="led_wan_err" value="0" <% nvram_match_x("", "led_wan_err", "0", "checked"); %>><#checkbox_No#>
 					</td>
 				</tr>
 

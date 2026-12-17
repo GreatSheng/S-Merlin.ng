@@ -410,6 +410,9 @@ enum {
 	ASUSCTRL_BE92U_WAR = 14, //0x4000
 	ASUSCTRL_ARK_SUPPORT = 15, //0x8000
 	ASUSCTRL_ARK_BLOCK = 16, //0x10000
+	ASUSCTRL_MY_MODE = 17, //0x20000
+	ASUSCTRL_CMCC_SUPPORT = 18, //0x40000
+	ASUSCTRL_CMCC_BLOCK = 19, //0x80000
 	ASUSCTRL_MAX
 };
 #endif
@@ -605,6 +608,7 @@ int is_ms_wan_unit(int wan_unit);
 int get_ms_base_unit(int wan_unit);
 int get_ms_wan_unit(int base_wan_unit, int idx);
 int get_ms_idx_by_wan_unit(int wan_unit);
+char* get_mswan_base_ifname(int wan_unit, char* buf, size_t len);
 #endif
 
 #endif	/* !__RTSTATE_H__ */

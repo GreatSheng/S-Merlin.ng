@@ -116,6 +116,7 @@ typedef struct conn_item {
 	int fd;
 	usockaddr usa;
 	time_t deadline;
+	FILE *fp;	/* TLS session awaiting its first request */
 } conn_item_t;
 
 typedef struct conn_list {
@@ -136,7 +137,7 @@ time_t login_timestamp_cache = 0;
 int url_do_auth = 0;
 int spam_count = 0;
 int auth_result = 1;
-char cookies_buf[4096];
+char cookies_buf[10000];
 int do_ssl = 0; 	// use Global for HTTPS upgrade judgment in web.c
 int ssl_stream_fd; 	// use Global for HTTPS stream fd in web.c
 int json_support = 0;
@@ -319,6 +320,9 @@ int HTS = 0;	//HTTP Transport Security
 
 struct timeval alarm_tv;
 time_t alarm_timestamp = 0;
+/* check_lock_state_refresh() runs every 3rd alarm tick (~60s); the nvram values
+ * it snapshots only change on NTP sync or LAN reconfiguration. */
+static int lock_state_refresh_tick = 0;
 int check_alive_flag = 0;
 
 /* Const vars */
@@ -802,6 +806,13 @@ send_token_headers( int status, char* title, char* extra_header, char* mime_type
     (void) fprintf( conn_fp, "Connection: close\r\n" );
     (void) fprintf( conn_fp, "\r\n" );
 }
+
+/* Asuswrt-Merlin handlers that change state.  mime_referers comes from
+** a prebuilt object and does not list them, so check these as well. */
+static struct mime_referer merlin_mime_referers[] = {
+	{ "jffsupload.cgi*", CHECK_REFERER },
+	{ NULL, 0 }
+};
 
 /* Simple shell-style filename matcher.  Only does ? * and **, and multiple
 ** patterns separated by |.  Returns 1 or 0.
@@ -1587,6 +1598,14 @@ handle_request(void)
 			{
 				do_referer = doreferer->flag;
 				break;
+			}
+		}
+		if (!do_referer) {
+			for (doreferer = &merlin_mime_referers[0]; doreferer->pattern; doreferer++) {
+				if (match(doreferer->pattern, url)) {
+					do_referer = doreferer->flag;
+					break;
+				}
 			}
 		}
 	}
@@ -2742,6 +2761,10 @@ reload_cert:
 		start_ssl(http_port);
 #endif
 
+	/* Cache the nvram values used by check_lock_state(), which runs in the
+	 * SIGALRM handler and must not call nvram there. */
+	check_lock_state_refresh();
+
 	/* Loop forever handling requests */
 	for (;;) {
 		const static struct timeval timeout = { .tv_sec = MAX_CONN_TIMEOUT, .tv_usec = 0 };
@@ -2755,6 +2778,10 @@ reload_cert:
 			clean_ban_ip_timeout();
 			alarm_tv.tv_sec = uptime();
 			check_alive_flag = 0;
+			if(++lock_state_refresh_tick >= 3){
+				lock_state_refresh_tick = 0;
+				check_lock_state_refresh();
+			}
 		}
 
 		memcpy(&rfds, &active_rfds, sizeof(rfds));
@@ -2829,6 +2856,7 @@ reload_cert:
 			/* Set the KEEPALIVE option to cull dead connections */
 			setsockopt(item->fd, SOL_SOCKET, SO_KEEPALIVE, &int_1, sizeof(int_1));
 			item->deadline = tv.tv_sec + MAX_CONN_TIMEOUT;
+			item->fp = NULL;
 
 			/* Add to active connections */
 			FD_SET(item->fd, &active_rfds);
@@ -2852,13 +2880,28 @@ reload_cert:
 			/* Process request if any */
 			if (FD_ISSET(item->fd, &rfds)) {
 #ifdef RTCONFIG_HTTPS
-				if (do_ssl) {
-					ssl_stream_fd = item->fd;
-					if (!(conn_fp = ssl_server_fopen(item->fd))) {
+				if (do_ssl && !item->fp) {
+					/* Only do the TLS handshake for now, then wait for the
+					 * request through select() like plain HTTP does, so idle
+					 * (e.g. preconnected) sessions don't stall other clients */
+					if (!(item->fp = ssl_server_fopen(item->fd))) {
 						HTTPD_DBG("fdopen(ssl): skip\n");
 						perror("fdopen(ssl)");
 						goto reset;
 					}
+					item->deadline = uptime() + MAX_CONN_TIMEOUT;
+
+					/* Back to active connections, skipping it for this pass */
+					FD_CLR(item->fd, &rfds);
+					FD_SET(item->fd, &active_rfds);
+					TAILQ_INSERT_TAIL(&pool.head, item, entry);
+					pool.count++;
+					continue;
+				}
+				if (do_ssl) {
+					ssl_stream_fd = item->fd;
+					conn_fp = item->fp;
+					item->fp = NULL;
 				} else
 #endif
 				if (!(conn_fp = fdopen(item->fd, "r+"))) {
@@ -2891,6 +2934,12 @@ reload_cert:
 			/* Close timed out and/or still alive */
 			if (item->fd >= 0) {
 				shutdown(item->fd, SHUT_RDWR);
+#ifdef RTCONFIG_HTTPS
+				/* Idle TLS session: shut down first so no close_notify
+				 * gets sent, letting the client see it as closed */
+				if (item->fp)
+					fclose(item->fp);
+#endif
 				close(item->fd);
 			}
 
